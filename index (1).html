@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0B5D52">
+<meta name="mobile-web-app-capable" content="yes">
+<title>وصلني</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Tajawal,system-ui,sans-serif;background:#fff;color:#10231F}
+header{background:#0B5D52;color:#fff;text-align:center;padding:16px;font-size:28px;font-weight:800}
+main{max-width:440px;margin:auto;padding:20px;display:flex;flex-direction:column;gap:12px}
+section{display:flex;flex-direction:column;gap:12px}
+[hidden]{display:none!important}
+h2{margin:4px 0;font-size:20px;text-align:center}
+input,select,button,a.btn{font:inherit;font-size:17px;min-height:52px;border-radius:14px;width:100%}
+input,select{border:1px solid #B9CBC6;padding:0 14px;background:#fff;color:#10231F}
+button,a.btn{border:0;background:#FFB81C;color:#10231F;font-weight:800;display:flex;align-items:center;justify-content:center;text-decoration:none}
+.outline{background:#fff;border:2px solid #0B5D52}
+.card{background:#E6EFEC;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
+#error{color:#A32D1F;text-align:center;margin:0}
+</style>
+</head>
+<body>
+<header>وصلني</header>
+<main>
+  <p id="error" role="alert"></p>
+  <section id="login">
+    <h2>سجل برقم هاتفك</h2>
+    <input id="phone" inputmode="numeric" maxlength="10" placeholder="09XXXXXXXX" aria-label="رقم الهاتف">
+    <button id="send">أرسل الرمز</button>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="رمز التأكيد" aria-label="رمز التأكيد" hidden>
+    <button id="verify" hidden>تأكيد</button>
+  </section>
+  <section id="app" hidden>
+    <button id="mode" class="outline">ادخل كسائق</button>
+    <section id="form">
+      <input id="from" placeholder="من وين؟" aria-label="من وين">
+      <input id="to" placeholder="لوين؟" aria-label="لوين">
+      <input id="goods" placeholder="بضاعة؟ اكتب شني هي (اختياري)" aria-label="البضاعة">
+      <select id="car" aria-label="المركبة">
+        <option value="normal">سيارة عادية - 10 د.ل</option>
+        <option value="family">سيارة عائلية - 15 د.ل</option>
+        <option value="truck">شاحنة صغيرة - 30 د.ل</option>
+      </select>
+      <button id="create">أكد الطلب</button>
+    </section>
+    <section id="list"></section>
+    <button id="logout" class="outline">خروج</button>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get() { try { return localStorage.getItem('token') || ''; } catch { return ''; } },
+  set(v) { try { localStorage.setItem('token', v); } catch {} },
+};
+const CARS = { normal: 'سيارة عادية', family: 'سيارة عائلية', truck: 'شاحنة صغيرة' };
+let token = store.get();
+let driver = false;
+let shown = '';
+
+async function post(path, body = {}) {
+  let res, data;
+  try {
+    res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: token }, body: JSON.stringify(body) });
+    data = await res.json();
+  } catch { throw new Error('تعذر الاتصال بالسيرفر'); }
+  if (res.status === 401) signOut();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function run(fn) {
+  $('error').textContent = '';
+  try { await fn(); } catch (e) { $('error').textContent = e.message; }
+}
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function button(text, fn, cls) {
+  const b = el('button', text, cls);
+  b.onclick = async () => { b.disabled = true; await run(fn); b.disabled = false; shown = ''; refresh(); };
+  return b;
+}
+
+function call(phone, who) {
+  const a = el('a', 'اتصل ' + who + ' ' + phone, 'btn');
+  a.href = 'tel:' + phone;
+  return a;
+}
+
+function card(o, ...extra) {
+  const box = el('div', '', 'card');
+  box.append(el('div', 'من: ' + o.from), el('div', 'إلى: ' + o.to));
+  if (o.goods) box.append(el('div', 'البضاعة: ' + o.goods));
+  box.append(el('div', CARS[o.car] + ' - ' + o.price + ' د.ل كاش'), ...extra);
+  return box;
+}
+
+async function refresh() {
+  if (!token) return;
+  const asDriver = driver;
+  let data;
+  try { data = await post(asDriver ? '/orders/driver' : '/orders/mine'); }
+  catch (e) { $('error').textContent = e.message; return; }
+  const key = asDriver + JSON.stringify(data);
+  if (asDriver !== driver || key === shown) return;
+  shown = key;
+  const items = [];
+  if (driver) {
+    $('form').hidden = true;
+    const o = data.current;
+    if (o) {
+      items.push(el('h2', 'رحلتك الحالية'), card(o, call(o.customer, 'بالزبون'), button('أنهيت الرحلة', () => post('/orders/done', { id: o.id }), 'outline')));
+    } else {
+      items.push(el('h2', data.list.length ? 'طلبات جديدة' : 'ما فيش طلبات توا'));
+      for (const w of data.list) items.push(card(w, button('قبول', () => post('/orders/accept', { id: w.id }))));
+    }
+  } else {
+    const o = data.order;
+    const open = !!o && (o.status === 'waiting' || o.status === 'accepted');
+    $('form').hidden = open;
+    if (open) {
+      items.push(el('h2', o.status === 'waiting' ? 'نبحثو على سائق...' : 'السائق في الطريق إليك'), card(o));
+      if (o.driver) items.push(call(o.driver, 'بالسائق'));
+      items.push(button('إلغاء الطلب', () => post('/orders/cancel', { id: o.id }), 'outline'));
+    } else if (o && o.status === 'done') {
+      items.push(el('h2', 'وصلت رحلتك الأخيرة ✅'));
+    }
+  }
+  $('list').replaceChildren(...items);
+}
+
+function show() {
+  $('login').hidden = !!token;
+  $('app').hidden = !token;
+  shown = '';
+  refresh();
+}
+
+function signOut() {
+  token = ''; store.set(''); driver = false;
+  $('mode').textContent = 'ادخل كسائق';
+  $('list').replaceChildren();
+  $('code').value = '';
+  $('code').hidden = $('verify').hidden = true;
+  show();
+}
+
+$('send').onclick = () => run(async () => {
+  await post('/auth/send-code', { phone: $('phone').value });
+  $('code').hidden = $('verify').hidden = false;
+});
+$('verify').onclick = () => run(async () => {
+  token = (await post('/auth/verify', { phone: $('phone').value, code: $('code').value })).token;
+  store.set(token);
+  show();
+});
+$('create').onclick = () => run(async () => {
+  await post('/orders/create', { from: $('from').value, to: $('to').value, goods: $('goods').value, car: $('car').value });
+  $('from').value = $('to').value = $('goods').value = '';
+  shown = '';
+  await refresh();
+});
+$('mode').onclick = () => {
+  driver = !driver;
+  $('mode').textContent = driver ? 'ارجع لوضع الزبون' : 'ادخل كسائق';
+  $('error').textContent = '';
+  $('form').hidden = true;
+  $('list').replaceChildren();
+  shown = '';
+  refresh();
+};
+$('logout').onclick = signOut;
+setInterval(refresh, 3000);
+show();
+</script>
+</body>
+</html>
